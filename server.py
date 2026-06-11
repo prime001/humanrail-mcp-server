@@ -109,20 +109,17 @@ def create_task(
             "mcp", task_type, json.dumps(payload, sort_keys=True), str(time.time())
         )
 
+    _PRIORITY = {"low": "low", "medium": "normal", "high": "high", "critical": "high"}
     body = {
-        "idempotencyKey": idempotency_key,
-        "taskType": task_type,
-        "riskTier": risk_tier,
-        "slaSeconds": sla_seconds,
-        "payload": payload,
-        "outputSchema": output_schema,
-        "payout": {
-            "currency": payout_currency,
-            "maxAmount": payout_max_amount,
-        },
+        "idempotency_key": idempotency_key,
+        "task_type": task_type,
+        "priority": _PRIORITY.get(risk_tier, "normal"),
+        "input": payload,
+        "output_schema": output_schema,
+        "timeout_seconds": sla_seconds,
     }
     if callback_url:
-        body["callbackUrl"] = callback_url
+        body["callback_url"] = callback_url
     if metadata:
         body["metadata"] = metadata
 
