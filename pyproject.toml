@@ -21,11 +21,16 @@ dependencies = [
     "httpx>=0.27",
     "pydantic>=2",
     "starlette>=0.40",
+    "typing-extensions>=4.12",
     "uvicorn>=0.30",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+
+[project.scripts]
+humanrail = "humanrail_mcp.cli:main"
+humanrail-mcp-server = "humanrail_mcp.cli:main"
 
 [project.urls]
 Repository = "https://github.com/prime001/humanrail-mcp-server"
