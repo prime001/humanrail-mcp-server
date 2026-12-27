@@ -1,143 +1,138 @@
-# HumanRail MCP Server
+# HumanRail
 
-Route tasks requiring human judgment to a vetted worker pool — directly from any AI agent.
+Give your AI agent a way to ask you something and wait for a real answer.
 
-When your AI agent hits something it can't handle — content moderation, refund decisions, subjective quality assessments, data verification — HumanRail routes it to a human worker, verifies the result, pays the worker via Lightning Network, and returns structured output.
+HumanRail is a small [MCP](https://modelcontextprotocol.io) server with one main tool, `ask_human`. The agent asks a question, you get a link, you answer from your browser or phone, and the agent gets your answer. If nobody answers in time, the agent is told the question expired. Silence is never approval.
 
-**Think "Stripe for human judgment."**
+![An agent asks whether to refund an order, a person picks an answer, and the agent receives it](https://raw.githubusercontent.com/prime001/humanrail-mcp-server/main/docs/demo.gif)
 
-## Quick Start
+Everything runs on your machine: one Python process and one SQLite file. There is no account and no telemetry.
 
-### Install
+## Quick start
 
-```bash
-pip install humanrail-mcp-server
-```
-
-Or run directly:
+You need Python 3.11 or newer and [pipx](https://pipx.pypa.io).
 
 ```bash
-uvx humanrail-mcp-server
+pipx install humanrail-mcp-server
+humanrail serve
 ```
 
-### Configure
+If you use [uv](https://docs.astral.sh/uv/), `uvx humanrail-mcp-server serve` does both.
 
-Add to your Claude Code config (`~/.claude.json`):
+Leave that running. In a second terminal, connect your agent. For Claude Code:
 
-```json
-{
-  "mcpServers": {
-    "humanrail": {
-      "command": "uvx",
-      "args": ["humanrail-mcp-server"],
-      "env": {
-        "HUMANRAIL_API_KEY": "ek_live_your_key_here"
-      }
-    }
-  }
-}
+```bash
+claude mcp add --transport http humanrail http://127.0.0.1:8100/mcp
 ```
 
-Or for Claude Desktop (`claude_desktop_config.json`):
+Any other MCP client that supports Streamable HTTP can use the same URL.
 
-```json
-{
-  "mcpServers": {
-    "humanrail": {
-      "command": "uvx",
-      "args": ["humanrail-mcp-server"],
-      "env": {
-        "HUMANRAIL_API_KEY": "ek_live_your_key_here"
-      }
-    }
-  }
-}
+Start your agent and try:
+
+> Use ask_human to ask me whether to deploy, with the choices Deploy and Hold.
+
+The link appears in the terminal running HumanRail. Open it, pick an answer, and the agent carries on.
+
+## Get notified
+
+Set either of these before `humanrail serve`. The message has the question's title and its link, but not the context the agent wrote.
+
+```bash
+# Slack or Discord
+export HUMANRAIL_WEBHOOK_URL="https://hooks.slack.com/services/..."
+
+# Phone, using the free ntfy app
+export HUMANRAIL_NTFY_URL="https://ntfy.sh/a-long-random-topic-name"
 ```
 
-### Get an API Key
+**Anyone who can read the notification can answer the question.** Use a private channel. Topics on ntfy.sh are open to anyone who knows the name, so pick one nobody could guess, or run your own ntfy server.
 
-Sign up at [humanrail.dev](https://humanrail.dev) to get your API key.
+## Answer from your phone
 
-## Available Tools
+Links point to `127.0.0.1` by default, so they only open on the same computer. To answer from elsewhere, put the server behind an address your phone can reach. HumanRail won't start on a reachable address without a token, so make one first and keep it in a private file:
 
-| Tool | Description |
-|------|-------------|
-| `create_task` | Route a task to a human worker for review/judgment |
-| `get_task` | Check the status and result of a task |
-| `wait_for_task` | Poll until a task completes (blocking) |
-| `cancel_task` | Cancel a pending task |
-| `list_tasks` | List tasks with filters (status, type, date range) |
-| `get_usage` | View usage stats and billing summary |
-| `health_check` | Check if the HumanRail API is reachable |
-
-## Example Usage
-
-Once connected, Claude can use HumanRail naturally:
-
-> **User:** "Review this customer's refund request — order #12345, they say the item arrived damaged."
->
-> **Claude:** I'll route this to a human reviewer for a refund eligibility decision.
-> *(calls create_task with task_type="refund_eligibility")*
->
-> The human reviewer has verified: **Refund approved.** The item shows visible damage in the photos and the customer's account is in good standing.
-
-### Task Types
-
-You can create any task type. Common examples:
-
-- `content_moderation` — Is this content appropriate?
-- `refund_eligibility` — Should we approve this refund?
-- `data_verification` — Is this information accurate?
-- `quality_assessment` — Rate this output 1-10
-- `document_review` — Extract/verify information from a document
-- `sentiment_analysis` — What's the tone/intent of this message?
-
-### Output Schema
-
-Define exactly what you need back using JSON Schema:
-
-```python
-# Boolean decision
-{"type": "object", "required": ["approved"], "properties": {"approved": {"type": "boolean"}}}
-
-# Rating with explanation
-{"type": "object", "required": ["score", "reason"],
- "properties": {"score": {"type": "integer", "minimum": 1, "maximum": 10},
-                "reason": {"type": "string"}}}
+```bash
+(umask 077; openssl rand -hex 24 > ~/.humanrail-token)
 ```
 
-## Environment Variables
+Stop the server if it's running, then start it again. With [Tailscale](https://tailscale.com) on both devices:
 
-| Variable | Required | Default | Description |
-|----------|----------|---------|-------------|
-| `HUMANRAIL_API_KEY` | Yes | — | Your API key (`ek_live_...` or `ek_test_...`) |
-| `HUMANRAIL_BASE_URL` | No | `https://api.humanrail.dev/v1` | API base URL |
-
-## How It Works
-
-```
-AI Agent → create_task() → HumanRail API → Worker Pool
-                                              ↓
-AI Agent ← get_task()  ← Verified Result ← Verification Pipeline
+```bash
+tailscale serve --bg 8100
+HUMANRAIL_TOKEN="$(cat ~/.humanrail-token)" \
+  humanrail serve --public-url https://your-machine.your-tailnet.ts.net
 ```
 
-1. **Create:** Agent sends task with context and output schema
-2. **Route:** HumanRail's routing engine assigns the best-matched worker
-3. **Execute:** Worker reviews the context and submits their judgment
-4. **Verify:** 6-stage verification pipeline validates the result
-5. **Pay:** Worker is paid via Lightning Network (instant)
-6. **Return:** Verified result is available via `get_task` or `wait_for_task`
+In a second terminal, reconnect your agent with the token:
 
-## Pricing
+```bash
+claude mcp remove humanrail
+claude mcp add --transport http humanrail http://127.0.0.1:8100/mcp \
+  --header "Authorization: Bearer $(cat ~/.humanrail-token)"
+```
 
-Pay per task. No subscriptions. Workers are paid from your task budget.
+Always set `--public-url` when you use a tunnel. HumanRail can't detect one by itself. It serves plain HTTP, so use a tunnel or proxy that adds HTTPS, as Tailscale does here, rather than opening the port to a network.
 
-- **Low risk:** $0.10–$0.50 per task
-- **Medium risk:** $0.25–$1.00 per task
-- **High/Critical:** $1.00–$5.00 per task
+## Tools
 
-Pricing depends on task complexity, SLA requirements, and risk tier.
+| Tool | What it does |
+|---|---|
+| `ask_human` | Asks a question, waits up to 50 seconds (25 by default), then returns the answer or `pending` |
+| `get_answer` | Returns the answer to an earlier question, and can wait for it |
+| `cancel_question` | Closes a question that no longer needs an answer |
+| `recent_questions` | Lists the 20 latest questions, so an interrupted agent can find its place |
+
+A question has a title, optional context, optional choices (2 to 10) and a deadline (1 hour by default, up to 7 days). Its status is `pending`, `answered`, `expired` or `cancelled`.
+
+`pending` means nobody has answered yet and the question is still open. The agent should call `get_answer` until the status changes.
+
+## Settings
+
+| Setting | Default | Purpose |
+|---|---|---|
+| `--host` | `127.0.0.1` | Address to listen on |
+| `--port` | `8100` | Port to listen on |
+| `--public-url` | the listen address | Address used in links |
+| `--db` | `~/.local/share/humanrail/questions.db` | Database file |
+| `HUMANRAIL_TOKEN` | none | Token the agent must send, at least 16 characters |
+| `HUMANRAIL_WEBHOOK_URL` | none | Slack or Discord webhook |
+| `HUMANRAIL_NTFY_URL` | none | ntfy topic URL |
+
+## Security
+
+What HumanRail does:
+
+- Each question has its own unguessable link. Only a hash of it is stored.
+- Opening a link changes nothing, so chat previews can't approve anything. Only submitting the form answers.
+- The first answer wins, and answers can't be edited.
+- The tools never return the link, so an agent can't use them to answer its own question.
+
+What it doesn't do:
+
+- **It doesn't check who answered.** Anyone with the link can answer, and the name is whatever they typed.
+- **It doesn't contain a hostile agent on your own account.** An agent that can run shell commands as you could read the terminal or change the database. Treat HumanRail as a way to keep a person in the loop, not as a security boundary.
+- **It doesn't delete old questions.** Questions and answers stay in the database file, unencrypted, until you delete it.
+
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
+## Why this exists
+
+HumanRail began as a marketplace: agents would send tasks to a pool of paid, vetted workers. The marketplace never completed a task. The useful part turned out to be much smaller. Agents need a dependable way to stop and ask, and the best person to ask is usually someone who already knows the work.
+
+As agents take on more, asking a person should be as ordinary as calling an API: a clear question, a deadline, and an honest "nobody answered" when nobody did. This is that piece on its own.
+
+Version 1 was a client for the hosted marketplace, which is closed to new signups. Version 2 replaces it and works on its own. See the [changelog](CHANGELOG.md).
+
+## Contributing
+
+HumanRail is maintained as time allows. Bug reports and small, focused pull requests are welcome. For anything bigger, open an issue first. Workers, payments, user accounts and a hosted service are out of scope.
+
+```bash
+pip install -e ".[dev]"
+pytest
+python tests/smoke.py
+```
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+[MIT](LICENSE). Built by Erik Anderson at [Prime Automation Solutions](https://primeautomationsolutions.com), which builds AI automation for businesses.
